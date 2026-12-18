@@ -31,15 +31,17 @@
     tagline: 'Reverse engineer anything.', installCmd: 'npx rea-agents setup',
     stars: 0, language: 'TypeScript', license: 'MIT',
     captions: [
-      'See a feature you like? Find out how it works.',
-      'REA traces it down to the binary, with evidence.',
-      'Binaries, Electron, .NET, Android, websites and more.',
-      'One MCP for your agent. Set it up in one command.',
+      'See a feature you like? Find out exactly how it works.',
+      'REA traces it down to the binary, and shows you the evidence.',
+      'Binaries, Electron, Android, websites. 33 target types in all.',
+      'One MCP for your agent. Run npx rea-agents setup.',
     ],
   };
   const readRepo = getRepoPayload(stage, defaults, repo => {
     stage.meta.title = repo.fullName + ' — ' + repo.tagline;
-    stage.meta.captions = repo.captions.map((text, i) => ({ start: i * 5 + 0.35, end: i * 5 + 4.75, text }));
+    // Cue times follow the placed Kokoro narration (audio/voice-placed.wav).
+    const CUES = [[0.3, 3.9], [5.3, 8.85], [9.55, 15.15], [15.3, 19.9]];
+    stage.meta.captions = repo.captions.map((text, i) => ({ start: CUES[i][0], end: CUES[i][1], text }));
     stage.meta.narration = repo.captions.join(' ');
     if (stage.renderCallback) stage.seekTo(stage.currentTime);
   });
