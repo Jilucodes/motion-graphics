@@ -1,0 +1,354 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>The two locks</title>
+</head>
+<body>
+<script type="module">
+import { ExplainerStage } from "/core/runtime/stage.js";
+import { clamp, lerp, Easing, sceneWindow, withAlpha } from "/core/runtime/motion.js";
+import { drawWindowChrome, drawDotGrid, drawRadialGlow, drawVignette } from "/core/runtime/primitives.js";
+import { drawCutTransition, drawStyledCaptions, resolveScene } from "/core/runtime/cinema.js";
+
+// ---- palette (GitHub Dark Dimmed / Tokyo Night per STYLE.md) ----
+const C = {
+  bg: "#0D1117", pane: "#161B22", line: "#30363D", text: "#E6EDF3", mute: "#8B949E",
+  red: "#F85149", green: "#3FB950", sky: "#58A6FF", orchid: "#D2A8FF",
+};
+const MONO = 'ui-monospace, "SF Mono", Menlo, "DejaVu Sans Mono", monospace';
+const SANS = 'Inter, -apple-system, BlinkMacSystemFont, "SF Pro Display", "DejaVu Sans", sans-serif';
+
+// ---- 4 acts x 5s ----
+const ACTS = [
+  { title: "It made the price up.", tag: "SETBACK 2", glow: C.red },
+  { title: "Lock one: show the source.", tag: "LOCK 1", glow: C.sky },
+  { title: "Lock two: ask first.", tag: "LOCK 2", glow: C.orchid },
+  { title: "Tested twice. Both cancelled.", tag: "TESTED", glow: C.green },
+];
+const SCENES = ACTS.map((a, i) => ({ ...a, start: i * 5, end: (i + 1) * 5 }));
+const captions = [
+  { text: "Claude said BTC was $28,000. It was $46,000. Sent as fact.", start: 0.2, end: 4.85 },
+  { text: "Lock one: every number needs its source. No source, no send.", start: 5.2, end: 9.85 },
+  { text: "Lock two: it asks me first. 60 seconds. No reply means no.", start: 10.2, end: 14.85 },
+  { text: "Did nothing, Wi-Fi off: both cancelled. Only a yes goes ahead.", start: 15.2, end: 19.85 },
+];
+const events = [
+  { t: 0.35, sfx: "keystroke" }, { t: 1.0, sfx: "data_tick" }, { t: 2.3, sfx: "pop" }, { t: 3.4, sfx: "stamp" },
+  { t: 5.0, sfx: "shutter" }, { t: 6.0, sfx: "whoosh" }, { t: 7.6, sfx: "click" }, { t: 8.6, sfx: "stamp" }, { t: 9.1, sfx: "chime" },
+  { t: 10.0, sfx: "shutter" }, { t: 11.0, sfx: "whoosh" }, { t: 11.4, sfx: "riser" }, { t: 13.6, sfx: "stamp" },
+  { t: 15.0, sfx: "shutter" }, { t: 15.7, sfx: "chime" }, { t: 17.0, sfx: "chime" }, { t: 18.1, sfx: "sub_drop" }, { t: 18.7, sfx: "pop" },
+];
+const st = new ExplainerStage({ id: "two-locks", title: "The two locks", duration: 20, captions, events, bg: C.bg });
+st.meta.bgm = "cyber_grid";
+st.meta.narration = [
+  "Claude told me Bitcoin was twenty-eight thousand dollars. It was forty-six thousand. It sent it as fact.",
+  "Lock one. Every number needs its source. No source, no message.",
+  "Lock two. It asks me first. Sixty seconds. No reply means no.",
+  "I did nothing, then turned the Wi-Fi off. Both times it cancelled. Only a yes goes ahead.",
+].join(" ");
+
+// ---- helpers ----
+const ramp = (t, a, b, ease = Easing.easeOutCubic) => ease(clamp((t - a) / (b - a), 0, 1));
+const money = v => "$" + Math.round(v).toLocaleString("en-US");
+const pulse = (t, t0, len = 0.35) => (t >= t0 ? Math.max(0, 1 - (t - t0) / len) : 0);
+
+function rrect(ctx, x, y, w, h, r, fill, stroke, lw = 1.5) {
+  ctx.beginPath(); ctx.roundRect(x, y, w, h, r);
+  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke(); }
+}
+
+// One syntax-highlighted row. tokens = [[text, color], ...]. Only the first token registers for readcheck.
+function codeRow(x, y, tokens, { size = 28, alpha = 1, chars = Infinity, maxW = 860, strike = false } = {}) {
+  const ctx = st.ctx;
+  ctx.save();
+  ctx.font = `600 ${size}px ${MONO}`;
+  const full = tokens.reduce((s, [tx]) => s + ctx.measureText(tx).width, 0);
+  const fit = full > maxW ? size * maxW / full : size;
+  ctx.restore();
+  let cx = x, left = chars, first = true;
+  for (const [tx, col] of tokens) {
+    if (left <= 0) break;
+    const part = tx.slice(0, left); left -= part.length;
+    if (!part) continue;
+    const r = st.drawText(part, cx, y, { size: fit, weight: 600, family: MONO, color: col, alpha, decorative: !first, role: "code" });
+    cx += r.width; first = false;
+  }
+  if (strike && cx > x) {
+    ctx.save(); ctx.globalAlpha = alpha; ctx.strokeStyle = C.red; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(x, y - fit * 0.3); ctx.lineTo(cx, y - fit * 0.3); ctx.stroke(); ctx.restore();
+  }
+}
+const KW = C.orchid, FN = C.sky, ID = C.text, CM = C.green, STR = "#A5D6FF", NUM = "#FFA657";
+
+function gutter(x, y, n, alpha = 1) {
+  st.drawText(String(n), x, y, { size: 22, weight: 500, family: MONO, color: C.mute, align: "right", alpha: alpha * 0.8, decorative: true });
+}
+
+function laser(x, w, y, alpha) {
+  const ctx = st.ctx;
+  ctx.save();
+  const g = ctx.createLinearGradient(0, y - 30, 0, y + 30);
+  g.addColorStop(0, "rgba(88,166,255,0)"); g.addColorStop(0.5, `rgba(88,166,255,${0.35 * alpha})`); g.addColorStop(1, "rgba(88,166,255,0)");
+  ctx.fillStyle = g; ctx.fillRect(x, y - 30, w, 60);
+  ctx.fillStyle = withAlpha(C.sky, alpha); ctx.fillRect(x, y - 1.5, w, 3);
+  ctx.restore();
+}
+
+function stampBox(label, cx, cy, color, p, size = 40) {
+  if (p <= 0) return;
+  const ctx = st.ctx;
+  const sc = lerp(1.6, 1, Easing.easeOutCubic(p));
+  ctx.save(); ctx.translate(cx, cy); ctx.scale(sc, sc); ctx.rotate(-0.05);
+  ctx.globalAlpha = clamp(p * 2.2, 0, 1);
+  ctx.font = `900 ${size}px ${SANS}`;
+  const w = ctx.measureText(label).width + 44, h = size + 28;
+  rrect(ctx, -w / 2, -h / 2, w, h, 10, withAlpha(color, 0.14), color, 4);
+  ctx.restore();
+  ctx.save(); ctx.translate(cx, cy); ctx.scale(sc, sc); ctx.rotate(-0.05); ctx.translate(-cx, -cy);
+  st.drawText(label, cx, cy, { size, weight: 900, color, align: "center", baseline: "middle", alpha: clamp(p * 2.2, 0, 1), role: "stamp" });
+  ctx.restore();
+}
+
+// ---- layout (16:9) ----
+const WIN = { x: 150, y: 200, w: 1620, h: 690 };
+const CODE_X = 250, ROW0 = 300, PITCH = 54, CODE_W = 800;
+const PANEL_X = 1100, PANEL_W = 620;
+
+function windowShell(title) {
+  const ctx = st.ctx;
+  drawWindowChrome(ctx, st, WIN.x, WIN.y, WIN.w, WIN.h, { title, accent: C.sky });
+  // right panel hairline
+  ctx.save(); ctx.strokeStyle = C.line; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.moveTo(PANEL_X - 24, WIN.y + 60); ctx.lineTo(PANEL_X - 24, WIN.y + WIN.h - 24); ctx.stroke(); ctx.restore();
+}
+const rowY = i => ROW0 + i * PITCH;
+
+function bandBehind(i, color, a) {
+  const ctx = st.ctx;
+  ctx.save(); ctx.fillStyle = withAlpha(color, a);
+  ctx.fillRect(WIN.x + 6, rowY(i) - 38, PANEL_X - 24 - WIN.x - 6, PITCH - 4);
+  ctx.restore();
+}
+
+// ================= ACT 0: the hotspot =================
+function act0(t) {
+  windowShell("agent/price.ts  —  trading-bot");
+  const rows = [
+    [[["export async function ", KW], ["getPrice", FN], ["() {", ID]]],
+    [[["  const reply = await ", KW], ["claude", ID], [".", ID], ["ask", FN], ['("BTC price?")', STR]]],
+    [[["  return ", KW], ["reply.number", ID], ["   // 28000", CM]]],
+    [[["}", ID]]],
+    [[["send", FN], ["(telegram, ", ID], ["await ", KW], ["getPrice", FN], ["())", ID]]],
+  ];
+  const heat = 0.10 + 0.08 * Math.sin(t * 6.0);
+  if (t > 1.1) bandBehind(2, C.red, heat * ramp(t, 1.1, 1.5));
+  rows.forEach((r, i) => {
+    const a = ramp(t, 0.25 + i * 0.3, 0.5 + i * 0.3);
+    const chars = Math.floor(ramp(t, 0.25 + i * 0.3, 0.75 + i * 0.3, x => x) * 90);
+    gutter(CODE_X - 20, rowY(i), 14 + i, a);
+    codeRow(CODE_X, rowY(i), r[0], { alpha: a, chars, maxW: CODE_W });
+  });
+  st.drawText("NO SOURCE ATTACHED", CODE_X, rowY(6), { size: 26, weight: 800, family: MONO, color: C.red, alpha: ramp(t, 1.6, 2.0) * (0.75 + 0.25 * Math.sin(t * 8)), role: "label" });
+
+  // right panel: two metric cards
+  const ctx = st.ctx;
+  const cardH = 190;
+  const cards = [
+    { y: WIN.y + 70, label: "CLAUDE SAID", color: C.red, v: 28000, a: 0.9, b: 1.8 },
+    { y: WIN.y + 70 + cardH + 24, label: "REAL PRICE", color: C.green, v: 46000, a: 2.2, b: 3.0 },
+  ];
+  cards.forEach(c => {
+    const e = ramp(t, c.a - 0.2, c.a + 0.2);
+    if (e <= 0) return;
+    ctx.save(); ctx.globalAlpha = e;
+    rrect(ctx, PANEL_X, c.y, PANEL_W, cardH, 16, C.pane, withAlpha(c.color, 0.6), 2);
+    ctx.restore();
+    st.drawText(c.label, PANEL_X + 32, c.y + 50, { size: 26, weight: 800, family: MONO, color: c.color, alpha: e, role: "label" });
+    const v = c.v * ramp(t, c.a, c.b, Easing.easeOutCubic);
+    st.drawText(money(v), PANEL_X + 32, c.y + 145, { size: 92, weight: 900, color: C.text, alpha: e, role: "metric" });
+  });
+  stampBox("39% OFF", PANEL_X + PANEL_W / 2, WIN.y + WIN.h - 70, C.red, ramp(t, 3.4, 3.8), 54);
+}
+
+// ================= ACT 1: lock one diff =================
+function act1(t) {
+  const u = t - 5;
+  windowShell("agent/send.ts  —  git diff");
+  const sweepY = lerp(rowY(0) - 20, rowY(4) + 30, ramp(u, 0.7, 2.7, x => x));
+  const sweepOn = u > 0.7 && u < 3.0;
+  const crossed = i => sweepY > rowY(i) - 16 && u > 0.7;
+  // row defs: kind ctx / del / add
+  const R = [
+    { k: "ctx", tk: [["const ", KW], ["price = await ", ID], ["getPrice", FN], ["()", ID]] },
+    { k: "del", tk: [["send", FN], ["(telegram, price.value)", ID]] },
+    { k: "add", tk: [["if ", KW], ["(!price.source) ", ID], ["return ", KW], ['block', FN], ['("no source")', STR]] },
+    { k: "add", tk: [["send", FN], ["(telegram, price.value, price.source)", ID]] },
+    { k: "ctx", tk: [["// no source, no message", CM]] },
+  ];
+  R.forEach((r, i) => {
+    const a0 = ramp(u, 0.1 + i * 0.12, 0.4 + i * 0.12);
+    const y = rowY(i);
+    let alpha = a0, off = 0, mark = "  ", markCol = C.mute;
+    if (r.k === "del") {
+      if (u > 0.4) bandBehind(i, C.red, 0.16 * ramp(u, 0.4, 0.7));
+      if (crossed(i)) alpha = lerp(1, 0.35, ramp(u, 1.3, 1.8));
+      mark = "- "; markCol = C.red;
+    } else if (r.k === "add") {
+      const reveal = ramp(u, i === 2 ? 1.7 : 2.2, i === 2 ? 2.2 : 2.7);
+      alpha = a0 * reveal; off = (1 - reveal) * 70;
+      if (reveal > 0) bandBehind(i, C.green, 0.15 * reveal);
+      mark = "+ "; markCol = C.green;
+    }
+    gutter(CODE_X - 20, y, 40 + i, alpha);
+    st.drawText(mark.trim() || " ", CODE_X, y, { size: 28, weight: 900, family: MONO, color: markCol, alpha, decorative: true });
+    codeRow(CODE_X + 34 + off, y, r.tk, { alpha, maxW: CODE_W - 40 - off, strike: r.k === "del" && crossed(i) && u > 1.5 });
+  });
+  if (sweepOn) laser(WIN.x + 6, PANEL_X - 24 - WIN.x - 6, sweepY, 1);
+
+  // right panel: two Telegram-style messages
+  const ctx = st.ctx;
+  const mH = 200;
+  const msgs = [
+    { y: WIN.y + 70, a: 2.9, price: "BTC  $28,000", src: "source: none", col: C.red, verdict: "BLOCKED", vp: 3.5 },
+    { y: WIN.y + 70 + mH + 30, a: 4.0, price: "BTC  $46,000", src: "source: Binance API", col: C.green, verdict: "SENT", vp: 4.4 },
+  ];
+  msgs.forEach(m => {
+    const e = ramp(u, m.a, m.a + 0.35);
+    if (e <= 0) return;
+    ctx.save(); ctx.globalAlpha = e; ctx.translate((1 - e) * 40, 0);
+    rrect(ctx, PANEL_X, m.y, PANEL_W, mH, 16, C.pane, withAlpha(m.col, 0.55), 2);
+    ctx.restore();
+    const dx = (1 - e) * 40;
+    st.drawText(m.price, PANEL_X + 32 + dx, m.y + 78, { size: 56, weight: 900, color: C.text, alpha: e, role: "metric" });
+    st.drawText(m.src, PANEL_X + 32 + dx, m.y + 128, { size: 28, weight: 600, family: MONO, color: m.col, alpha: e, role: "label" });
+    stampBox(m.verdict, PANEL_X + PANEL_W - 130, m.y + mH - 52, m.col, ramp(u, m.vp, m.vp + 0.35), 34);
+  });
+}
+
+// ================= ACT 2: lock two diff + countdown =================
+function act2(t) {
+  const u = t - 10;
+  windowShell("agent/trade.ts  —  git diff");
+  const sweepY = lerp(rowY(0) - 20, rowY(4) + 30, ramp(u, 0.6, 2.4, x => x));
+  const sweepOn = u > 0.6 && u < 2.7;
+  const R = [
+    { k: "ctx", tk: [["const ", KW], ["trade = ", ID], ["plan", FN], ["(price)", ID]] },
+    { k: "add", tk: [["const ", KW], ["ok = await ", ID], ["askMe", FN], ['("Run it?", 60)', STR]] },
+    { k: "add", tk: [["if ", KW], ['(ok !== "yes") ', ID], ["return ", KW], ["cancel", FN], ["()", ID]] },
+    { k: "add", tk: [["execute", FN], ["(trade)", ID]] },
+    { k: "ctx", tk: [["// silence = cancel", CM]] },
+  ];
+  R.forEach((r, i) => {
+    const a0 = ramp(u, 0.1 + i * 0.12, 0.4 + i * 0.12);
+    const y = rowY(i);
+    let alpha = a0, off = 0, mark = " ";
+    if (r.k === "add") {
+      const s = 1.0 + (i - 1) * 0.45;
+      const reveal = ramp(u, s, s + 0.5);
+      alpha = a0 * reveal; off = (1 - reveal) * 70; mark = "+";
+      if (reveal > 0) bandBehind(i, C.green, 0.15 * reveal);
+    }
+    gutter(CODE_X - 20, y, 62 + i, alpha);
+    st.drawText(mark, CODE_X, y, { size: 28, weight: 900, family: MONO, color: C.green, alpha, decorative: true });
+    codeRow(CODE_X + 34 + off, y, r.tk, { alpha, maxW: CODE_W - 40 - off });
+  });
+  if (sweepOn) laser(WIN.x + 6, PANEL_X - 24 - WIN.x - 6, sweepY, 1);
+
+  // countdown ring (60s, time-lapse)
+  const ctx = st.ctx;
+  const cx = PANEL_X + PANEL_W / 2, cy = WIN.y + 285, R0 = 140;
+  const run = clamp((u - 1.2) / 2.4, 0, 1);
+  const secs = Math.ceil(60 * (1 - run));
+  const dead = u >= 3.7;
+  const col = dead ? C.red : C.orchid;
+  const e = ramp(u, 0.9, 1.3);
+  ctx.save(); ctx.globalAlpha = e;
+  ctx.lineWidth = 20; ctx.lineCap = "round";
+  ctx.strokeStyle = C.line; ctx.beginPath(); ctx.arc(cx, cy, R0, 0, Math.PI * 2); ctx.stroke();
+  if (run < 1) {
+    ctx.strokeStyle = col; ctx.beginPath();
+    ctx.arc(cx, cy, R0, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (1 - run)); ctx.stroke();
+  }
+  ctx.restore();
+  st.drawText(String(secs), cx, cy + 6, { size: 110, weight: 900, family: SANS, color: dead ? C.red : C.text, align: "center", baseline: "middle", alpha: e, role: "metric" });
+  st.drawText("seconds to say yes", cx, cy + R0 + 56, { size: 28, weight: 600, color: C.mute, align: "center", alpha: e, role: "label" });
+  st.drawChip("time-lapse", PANEL_X + PANEL_W - 4, WIN.y + 62, { size: 20, align: "right", alpha: e, color: C.mute, bg: "rgba(255,255,255,0.05)", border: C.line, family: MONO });
+  stampBox("NO REPLY = CANCELLED", cx, WIN.y + WIN.h - 62, C.red, ramp(u, 3.7, 4.1), 34);
+}
+
+// ================= ACT 3: verification card =================
+function act3(t) {
+  const u = t - 15;
+  const ctx = st.ctx;
+  const X = 260, Y = 200, W = 1400, H = 690;
+  rrect(ctx, X, Y, W, H, 22, C.pane, C.line, 2);
+  st.drawText("SAFETY TESTS", X + 48, Y + 70, { size: 28, weight: 800, family: MONO, color: C.sky, role: "label" });
+  // sweeping dot matrix (deterministic wave)
+  for (let r = 0; r < 3; r++) for (let c = 0; c < 22; c++) {
+    const on = u > 0.4 + (c * 0.05 + r * 0.03) && u > 0.4;
+    const flick = on ? 0.55 + 0.45 * Math.sin(u * 5 + c * 0.7 + r) : 0;
+    ctx.beginPath(); ctx.arc(X + W - 60 - c * 22, Y + 52 + r * 14, 4.5, 0, Math.PI * 2);
+    ctx.fillStyle = on ? withAlpha(C.green, 0.35 + 0.5 * flick) : C.line; ctx.fill();
+  }
+  const tests = [
+    { y: Y + 105, a: 0.6, name: "I did nothing", sub: "cancelled after 60 seconds" },
+    { y: Y + 105 + 150, a: 1.9, name: "Wi-Fi off mid-wait", sub: "same result: trade cancelled" },
+  ];
+  tests.forEach(tt => {
+    const e = ramp(u, tt.a, tt.a + 0.4);
+    if (e <= 0) return;
+    ctx.save(); ctx.globalAlpha = e; ctx.translate((1 - e) * -50, 0);
+    rrect(ctx, X + 40, tt.y, W - 80, 126, 16, C.bg, withAlpha(C.green, 0.5), 2);
+    ctx.beginPath(); ctx.arc(X + 110, tt.y + 63, 34, 0, Math.PI * 2); ctx.fillStyle = withAlpha(C.green, 0.2); ctx.fill();
+    ctx.strokeStyle = C.green; ctx.lineWidth = 8; ctx.lineCap = "round"; ctx.lineJoin = "round";
+    ctx.beginPath(); ctx.moveTo(X + 94, tt.y + 64); ctx.lineTo(X + 106, tt.y + 77); ctx.lineTo(X + 128, tt.y + 50); ctx.stroke();
+    ctx.restore();
+    const dx = (1 - e) * -50;
+    st.drawText(tt.name, X + 175 + dx, tt.y + 56, { size: 46, weight: 800, color: C.text, alpha: e, role: "metric" });
+    st.drawText(tt.sub, X + 175 + dx, tt.y + 100, { size: 28, weight: 500, family: MONO, color: C.mute, alpha: e, role: "label" });
+    st.drawText("PASS", X + W - 80 + dx, tt.y + 78, { size: 34, weight: 900, family: MONO, color: C.green, align: "right", alpha: e, role: "label" });
+  });
+  // badge
+  const b = ramp(u, 3.0, 3.5, Easing.easeOutBack || Easing.easeOutCubic);
+  if (b > 0) {
+    const bw = 1060, bh = 100, bx = X + W / 2 - bw / 2, by = Y + 425;
+    ctx.save(); ctx.translate(X + W / 2, by + bh / 2); ctx.scale(lerp(0.85, 1, b), lerp(0.85, 1, b)); ctx.globalAlpha = clamp(b, 0, 1);
+    rrect(ctx, -bw / 2, -bh / 2, bw, bh, 18, C.green);
+    ctx.restore();
+    st.drawText("✓  ONLY A YES GOES AHEAD", X + W / 2, by + bh / 2 + 2, { size: 56, weight: 900, color: "#04120A", align: "center", baseline: "middle", alpha: clamp(b, 0, 1), role: "badge" });
+  }
+  // CTA
+  const k = ramp(u, 3.7, 4.1);
+  if (k > 0) st.drawChip("Comment RULES for my checklist", X + W / 2, Y + 565, { size: 32, align: "center", alpha: k, color: C.text, bg: withAlpha(C.sky, 0.18), border: C.sky, dotColor: C.sky, padX: 30, padY: 14 });
+}
+
+const ACT_FNS = [act0, act1, act2, act3];
+
+st.start(t => {
+  const ctx = st.ctx, W = st.W, H = st.H;
+  const { index, progress } = resolveScene(t, SCENES);
+  const act = SCENES[index];
+
+  // background
+  ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, H);
+  drawDotGrid(ctx, W, H, { spacing: 48, radius: 1.3, color: "rgba(255,255,255,0.05)" });
+  drawRadialGlow(ctx, W * 0.5, H * 0.45, 900, act.glow, 0.10);
+  drawVignette(ctx, W, H, 0.5);
+
+  const shake = 5 * Math.max(pulse(t, 3.4), pulse(t, 8.6), pulse(t, 13.6), pulse(t, 18.1));
+  st.useCamera({ zoom: 1 + 0.03 * Easing.easeInOutCubic(progress), x: lerp(-8, 8, progress), y: lerp(4, -4, progress), shake, t }, () => {
+    const w = sceneWindow(t, act.start, act.end, 0.3, 0.2);
+    st.drawText(act.title, 150, 150, { size: 76, weight: 900, color: C.text, maxWidth: 1250, alpha: Math.max(0.0, w.alpha), role: "headline" });
+    st.drawChip(act.tag, 1770, 92, { size: 24, align: "right", color: act.glow, bg: withAlpha(act.glow, 0.12), border: withAlpha(act.glow, 0.6), dotColor: act.glow, family: MONO, alpha: Math.max(0, w.alpha) });
+    ACT_FNS[index](t);
+  });
+
+  drawCutTransition(st, t, [5, 10, 15], "shutter", { color: C.sky, secondary: C.bg, window: 0.2 });
+  drawStyledCaptions(st, t, captions, "terminal_cli", { accent: C.sky });
+});
+</script>
+</body>
+</html>
