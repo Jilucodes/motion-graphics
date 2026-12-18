@@ -1,0 +1,378 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>REA: Reverse Engineer Anything</title>
+  <script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js"}}</script>
+</head>
+<body>
+<script type="module">
+  import * as THREE from 'three';
+  import { RoomEnvironment } from '/node_modules/three/examples/jsm/environments/RoomEnvironment.js';
+  import { RoundedBoxGeometry } from '/node_modules/three/examples/jsm/geometries/RoundedBoxGeometry.js';
+  import { ExplainerStage } from '/core/runtime/stage.js';
+  import { createPhysicalWorld, PhysicalMaterials, drawMonumentType } from '/core/runtime/physical-world.js';
+  import { build3DLaptop as createMacBook3D } from '/core/runtime/three-helpers.js';
+  import { bindRepoPayload as getRepoPayload } from '/core/runtime/repo-payload.js';
+  import { TAU, lerp, smootherstep, smoothstep, clamp } from '/core/runtime/motion.js';
+  import { drawStyledCaptions } from '/core/runtime/cinema.js';
+
+  const stage = new ExplainerStage({
+    id: 'rea-launch', title: 'REA: Reverse Engineer Anything', duration: 20, fps: 30, bg: '#FBF9F5',
+    events: [
+      { t: 1.35, sfx: 'click' }, { t: 4.6, sfx: 'data_tick' }, { t: 6.35, sfx: 'whoosh' }, { t: 8.4, sfx: 'data_tick' },
+      { t: 10.3, sfx: 'pop' }, { t: 13.2, sfx: 'radar_ping' }, { t: 15.15, sfx: 'keystroke' }, { t: 16.9, sfx: 'chime' },
+    ],
+  });
+  stage.meta.bgm = 'cyber_grid';
+  const defaults = {
+    owner: 'morluto', name: 'REA', fullName: 'github.com/morluto/rea',
+    tagline: 'Reverse engineer anything.', installCmd: 'npx rea-agents setup',
+    stars: 0, language: 'TypeScript', license: 'MIT',
+    captions: [
+      'See a feature you like? Find out how it works.',
+      'REA traces it down to the binary, with evidence.',
+      'Binaries, Electron, .NET, Android, websites and more.',
+      'One MCP for your agent. Set it up in one command.',
+    ],
+  };
+  const readRepo = getRepoPayload(stage, defaults, repo => {
+    stage.meta.title = repo.fullName + ' — ' + repo.tagline;
+    stage.meta.captions = repo.captions.map((text, i) => ({ start: i * 5 + 0.35, end: i * 5 + 4.75, text }));
+    stage.meta.narration = repo.captions.join(' ');
+    if (stage.renderCallback) stage.seekTo(stage.currentTime);
+  });
+  const world = createPhysicalWorld('gallery-daylight', { fov: 30, floor: false, shadowSpan: 6.5 });
+  const { scene, camera } = world;
+  // Softboxes and dark studio returns give the polished surfaces reflected edges.
+  const studio = new RoomEnvironment();
+  const pmrem = new THREE.PMREMGenerator(world.renderer);
+  scene.environment.dispose();
+  scene.environment = pmrem.fromScene(studio, 0.025).texture;
+  scene.environmentIntensity = 0.91;
+  studio.dispose();
+  pmrem.dispose();
+  scene.background = new THREE.Color('#F5F3EF');
+  world.sun.position.set(-7, 6.5, 3.5);
+  world.hemi.intensity = 0.48;
+
+  function part(geometry, material, x, y, z, parent = scene) {
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.position.set(x, y, z);
+    mesh.castShadow = mesh.receiveShadow = true;
+    parent.add(mesh);
+    return mesh;
+  }
+  const milled = PhysicalMaterials.brushedMetal('#BEC2C5', 0.81, 0.28);
+  const graphite = PhysicalMaterials.brushedMetal('#414449', 0.68, 0.28);
+  const porcelain = PhysicalMaterials.matteCeramic('#E7E5E0');
+
+  // A continuous quarter-round sweep lets the floor roll into the studio wall.
+  const sweep = [[25, 0], [-3.8, 0]];
+  for (let i = 1; i <= 48; i++) {
+    const a = i * Math.PI / 96;
+    sweep.push([-3.8 - 5.2 * Math.sin(a), 5.2 * (1 - Math.cos(a))]);
+  }
+  sweep.push([-9, 25]);
+  const verts = [], indices = [];
+  sweep.forEach(([z,y],i) => {
+    verts.push(-30,y,z,30,y,z);
+    const j = 2*i;
+    if (i) indices.push(j-2,j-1,j,j,j-1,j+1);
+  });
+  const cove = new THREE.BufferGeometry();
+  cove.setAttribute('position', new THREE.Float32BufferAttribute(verts,3));
+  cove.setIndex(indices); cove.computeVertexNormals();
+  part(cove, new THREE.MeshStandardMaterial({ color:'#ECEAE6', roughness:0.86 }), 0,0,0).castShadow = false;
+
+  function contactShadow(x, y, z, width, depth, opacity) {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 128;
+    const g = canvas.getContext('2d');
+    const fade = g.createRadialGradient(64,64,0,64,64,64);
+    fade.addColorStop(0,'#27221E');
+    fade.addColorStop(0.59,'rgba(39,34,30,0.86)');
+    fade.addColorStop(0.87,'rgba(39,34,30,0.13)');
+    fade.addColorStop(1,'rgba(39,34,30,0)');
+    g.fillStyle = fade; g.fillRect(0,0,128,128);
+    const mat = new THREE.MeshBasicMaterial({ map:new THREE.CanvasTexture(canvas), transparent:true, depthWrite:false, opacity });
+    const shadow = new THREE.Mesh(new THREE.PlaneGeometry(width,depth), mat);
+    shadow.position.set(x,y,z); shadow.rotation.x = -Math.PI/2;
+    scene.add(shadow);
+  }
+  contactShadow(0, 0.006, 0, 8.3, 8.3, 0.36);
+  contactShadow(0, 0.592, 0, 6.0, 4.15, 0.42);
+
+  function turn(profile, material, baseY) {
+    return part(new THREE.LatheGeometry(profile.map(([r,y])=>new THREE.Vector2(r,y)), 144), material, 0,baseY,0);
+  }
+  turn([[0,0],[2.82,0],[2.86,0.04],[2.86,0.13],[0,0.13]], graphite, 0);
+  turn([[0,0],[3.12,0],[3.18,0.06],[3.18,0.44],[3.14,0.48],[0,0.48]], porcelain, 0.11);
+  turn([[3.176,0],[3.185,0.008],[3.185,0.018],[3.176,0.026]], milled, 0.19);
+
+  const laptop = createMacBook3D({ bodyColor:0xC3C6C9, screenW:2304, screenH:1404 });
+  const { group, lidPivot } = laptop;
+  group.position.y = 0.668;
+  scene.add(group);
+  const [base, well, trackpad] = group.children;
+  const [shell, bezel, display] = lidPivot.children;
+  function roundBody(mesh, w, h, d, radius, material) {
+    mesh.geometry.dispose();
+    mesh.geometry = new RoundedBoxGeometry(w,h,d,4,radius);
+    mesh.material = material;
+  }
+  roundBody(base, 4.6,0.148,3.1,0.068,milled);
+  roundBody(shell,4.6,2.95,0.09,0.043,milled);
+  roundBody(well,3.58,0.032,1.49,0.016,graphite);
+  well.position.set(0,0.077,-0.42);
+  roundBody(trackpad,1.61,0.019,0.82,0.009,PhysicalMaterials.brushedMetal('#9CA1A6',0.68,0.33));
+  trackpad.position.set(0,0.075,0.92);
+  bezel.position.z = 0.046; display.position.z = 0.048;
+  display.material.toneMapped = false;
+  display.material.map.anisotropy = Math.min(8, world.renderer.capabilities.getMaxAnisotropy());
+
+  // Different key widths preserve the silhouette of a notebook keyboard at the hinge macro.
+  const layout = [
+    [1.6,...Array(12).fill(1),1.4], [...Array(13).fill(1),2], [1.5,...Array(12).fill(1),1.5],
+    [1.8,...Array(11).fill(1),2.2], [2.2,...Array(10).fill(1),2.8], [1,1,1.2,1.4,5.6,1.4,1,1,1.4],
+  ];
+  const keys = new THREE.InstancedMesh(new RoundedBoxGeometry(1,1,1,2,0.14),
+    new THREE.MeshStandardMaterial({ color:'#26282C',roughness:0.45 }), layout.flat().length);
+  const die = new THREE.Object3D();
+  let index = 0;
+  layout.forEach((row,r) => {
+    let x = -1.753;
+    const unit = 3.506 / row.reduce((a,b)=>a+b,0);
+    row.forEach(units => {
+      const width = units * unit;
+      die.position.set(x + width/2,0.112,-1.015 + r*0.234);
+      die.scale.set(width-0.027,0.043,r===0 ? 0.161 : 0.197);
+      die.updateMatrix(); keys.setMatrixAt(index++,die.matrix); x += width;
+    });
+  });
+  group.add(keys);
+  // Silk-screened legends are a single transparent sheet at keycap height.
+  const legends = document.createElement('canvas');
+  legends.width = 1600; legends.height = 680;
+  const lg = legends.getContext('2d');
+  const labels = [
+    'esc F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12 ●',
+    '~ 1 2 3 4 5 6 7 8 9 0 – + delete',
+    'tab Q W E R T Y U I O P [ ] |',
+    'caps A S D F G H J K L ; ’ return',
+    'shift Z X C V B N M , . / shift',
+    'fn ctrl opt cmd _ cmd ◀ ▲ ▶',
+  ];
+  lg.textAlign = 'center'; lg.textBaseline = 'middle'; lg.fillStyle = '#D5D6D8';
+  layout.forEach((row,r) => {
+    const words = labels[r].split(' '), unit = legends.width / row.reduce((a,b)=>a+b,0);
+    let x = 0;
+    row.forEach((units,i) => {
+      const label = words[i], w = units * unit;
+      if (label !== '_') {
+        lg.font = (label.length > 1 || r===0 ? '21' : '29')+'px Helvetica, sans-serif';
+        lg.fillText(label,x+w*0.5,(r+0.5)*legends.height/6);
+      }
+      x += w;
+    });
+  });
+  const ink = new THREE.CanvasTexture(legends);
+  ink.colorSpace = THREE.SRGBColorSpace; ink.anisotropy = 8;
+  const inkMaterial = new THREE.MeshBasicMaterial({ map:ink, transparent:true, alphaTest:0.05, depthWrite:false });
+  part(new THREE.PlaneGeometry(3.506,1.404),inkMaterial,0,0.135,-0.43,group).rotation.x = -Math.PI/2;
+  const spindle = new THREE.CylinderGeometry(0.068,0.068,0.53,32);
+  for (const x of [-1.68,1.68]) part(spindle,graphite,x,0.091,-1.43,group).rotation.z = Math.PI/2;
+  const lens = part(new THREE.CylinderGeometry(0.022,0.022,0.006,24), graphite,0,2.876,0.05,lidPivot);
+  lens.rotation.x = Math.PI/2;
+  for (const z of [-0.88,-0.52]) part(new RoundedBoxGeometry(0.012,0.062,0.225,3,0.006),graphite,-2.298,0,z,group);
+
+  // Perforations use a single repeated texture on each speaker grille.
+  const holes = document.createElement('canvas');
+  holes.width = holes.height = 32;
+  const hg = holes.getContext('2d');
+  hg.fillStyle = '#34383C'; hg.beginPath(); hg.arc(16,16,6,0,TAU); hg.fill();
+  const holeMap = new THREE.CanvasTexture(holes);
+  holeMap.wrapS = holeMap.wrapT = THREE.RepeatWrapping; holeMap.repeat.set(9,51);
+  holeMap.anisotropy = 8;
+  const grille = new THREE.MeshBasicMaterial({ map:holeMap,transparent:true,alphaTest:0.05,depthWrite:false,opacity:0.79 });
+  for (const x of [-1.99,1.99]) part(new THREE.PlaneGeometry(0.265,1.45),grille,x,0.075,-0.42,group).rotation.x = -Math.PI/2;
+  group.traverse(obj => { if (obj.isMesh) obj.castShadow = obj.receiveShadow = true; });
+
+  // REA screen: boot wordmark -> binary-to-source investigation -> one-command setup.
+  const S = { bg:'#0E0F16', panel:'#161826', line:'#2A2D40', text:'#E7E9F2', mute:'#7D8199',
+    amber:'#FFB547', violet:'#9D7BFF', green:'#46D39A', red:'#FF6B6B' };
+  const MONO = 'Menlo, "DejaVu Sans Mono", ui-monospace, monospace';
+  const SANSF = '-apple-system, BlinkMacSystemFont, Inter, "DejaVu Sans", sans-serif';
+  const hexByte = n => ((Math.imul(n + 17, 2654435761) >>> 13) & 0xFF).toString(16).toUpperCase().padStart(2, '0');
+  const PSEUDO = [
+    [['int ', S.violet], ['search', S.amber], ['(Note *n, Query *q) {', S.text]],
+    [['  idx = ', S.text], ['tokenize', S.amber], ['(q->text);', S.text]],
+    [['  for ', S.violet], ['(i = 0; i < n->count; i++)', S.text]],
+    [['    if ', S.violet], ['(', S.text], ['match', S.amber], ['(idx, n->items[i]))', S.text]],
+    [['      push', S.amber], ['(hits, n->items[i]);', S.text]],
+    [['  return ', S.violet], ['rank', S.amber], ['(hits);', S.text]],
+    [['}', S.text]],
+  ];
+  function tokens(g, x, y, row, chars) {
+    let left = chars;
+    for (const [tx, col] of row) {
+      if (left <= 0) break;
+      const part = tx.slice(0, left); left -= part.length;
+      g.fillStyle = col; g.fillText(part, x, y); x += g.measureText(part).width;
+    }
+  }
+  function rr(g, x, y, w, h, r, fill, stroke) {
+    g.beginPath(); g.roundRect(x, y, w, h, r);
+    if (fill) { g.fillStyle = fill; g.fill(); }
+    if (stroke) { g.strokeStyle = stroke; g.lineWidth = 1.5; g.stroke(); }
+  }
+  function drawScreen(g, w, h, t) {
+    g.save(); g.scale(w/1000, h/610);
+    const bgGrad = g.createLinearGradient(0, 0, 1000, 610);
+    bgGrad.addColorStop(0, '#12131D'); bgGrad.addColorStop(1, '#0A0B11');
+    g.fillStyle = bgGrad; g.fillRect(0, 0, 1000, 610);
+    g.textBaseline = 'alphabetic';
+
+    const boot = 1 - smoothstep(4.2, 4.8, t);
+    const work = smoothstep(4.4, 5.0, t) * (1 - smoothstep(14.6, 15.1, t));
+    const setup = smoothstep(14.8, 15.3, t);
+
+    if (boot > 0) {   // ---- boot wordmark ----
+      g.globalAlpha = boot;
+      const glow = g.createRadialGradient(500, 280, 10, 500, 280, 420);
+      glow.addColorStop(0, 'rgba(157,123,255,0.35)'); glow.addColorStop(1, 'rgba(157,123,255,0)');
+      g.fillStyle = glow; g.fillRect(0, 0, 1000, 610);
+      g.textAlign = 'center';
+      g.font = '900 190px ' + SANSF;
+      const wm = g.createLinearGradient(330, 0, 670, 0);
+      wm.addColorStop(0, S.amber); wm.addColorStop(1, S.violet);
+      g.fillStyle = wm; g.fillText('REA', 500, 330);
+      g.font = '500 30px ' + MONO; g.fillStyle = S.mute;
+      g.fillText('reverse engineer anything', 500, 395);
+      // scanline
+      const sy = 120 + ((t * 160) % 380);
+      g.fillStyle = 'rgba(255,181,71,0.25)'; g.fillRect(180, sy, 640, 3);
+      g.textAlign = 'left'; g.globalAlpha = 1;
+    }
+
+    if (work > 0) {   // ---- investigation UI ----
+      g.globalAlpha = work;
+      // title bar
+      rr(g, 0, 0, 1000, 44, 0, '#1B1D2C');
+      ['#FF5F56', '#FFBD2E', '#27C93F'].forEach((c, i) => { g.beginPath(); g.arc(24 + i * 20, 22, 6, 0, TAU); g.fillStyle = c; g.fill(); });
+      g.font = '600 17px ' + MONO; g.fillStyle = S.mute;
+      g.fillText('rea  ›  investigate  Notes.app  ›  search', 100, 28);
+      // left: binary
+      rr(g, 20, 60, 430, 470, 10, S.panel, S.line);
+      g.font = '700 16px ' + MONO; g.fillStyle = S.red; g.fillText('BINARY  ·  no source code', 38, 88);
+      g.font = '500 17px ' + MONO;
+      const scroll = Math.floor(Math.max(0, t - 4.6) * 6);
+      for (let r = 0; r < 15; r++) {
+        const row = r + scroll, y = 120 + r * 27;
+        g.fillStyle = S.mute; g.fillText('0x' + (0x1A00 + row * 8).toString(16).toUpperCase(), 38, y);
+        g.fillStyle = '#B9BDD3';
+        let hex = ''; for (let b = 0; b < 8; b++) hex += hexByte(row * 8 + b) + ' ';
+        g.fillText(hex, 120, y);
+      }
+      // scan highlight on the left pane
+      const scanY = 104 + ((Math.max(0, t - 4.6) * 90) % 400);
+      g.fillStyle = 'rgba(255,181,71,0.16)'; g.fillRect(24, scanY, 422, 24);
+      g.fillStyle = S.amber; g.fillRect(24, scanY, 3, 24);
+      // arrow between panes
+      const ap = clamp((t - 6.0) / 1.0, 0, 1);
+      g.strokeStyle = S.amber; g.lineWidth = 4; g.lineCap = 'round';
+      g.beginPath(); g.moveTo(458, 295); g.lineTo(458 + 26 * ap, 295); g.stroke();
+      if (ap > 0.9) { g.beginPath(); g.moveTo(476, 285); g.lineTo(486, 295); g.lineTo(476, 305); g.stroke(); }
+      // right: reconstructed source
+      rr(g, 496, 60, 484, 470, 10, S.panel, S.line);
+      g.font = '700 16px ' + MONO; g.fillStyle = S.green; g.fillText('RECONSTRUCTED', 514, 88);
+      g.font = '500 19px ' + MONO;
+      PSEUDO.forEach((row, i) => {
+        const start = 6.6 + i * 0.45;
+        const chars = Math.floor(clamp((t - start) / 0.4, 0, 1) * 60);
+        if (i === 3 && t > 10.2) { g.fillStyle = 'rgba(70,211,154,0.14)'; g.fillRect(500, 132 + i * 40 - 26, 476, 36); }
+        tokens(g, 514, 132 + i * 40, row, chars);
+      });
+      // evidence chips
+      const chips = [['EVIDENCE  call _tokenize @0x1A48', S.amber, 10.4], ['12 xrefs', S.violet, 11.0], ['1 unknown', S.red, 11.5]];
+      let cx = 20;
+      g.font = '700 16px ' + MONO;
+      chips.forEach(([label, col, t0]) => {
+        const k = clamp((t - t0) / 0.3, 0, 1); if (k <= 0) return;
+        const cw = g.measureText(label).width + 28;
+        g.globalAlpha = work * k;
+        rr(g, cx, 548, cw, 40, 20, 'rgba(255,255,255,0.04)', col);
+        g.fillStyle = col; g.fillText(label, cx + 14, 574);
+        cx += cw + 14;
+      });
+      g.globalAlpha = 1;
+    }
+
+    if (setup > 0) {  // ---- setup terminal ----
+      g.globalAlpha = setup;
+      g.fillStyle = S.bg; g.fillRect(0, 0, 1000, 610);
+      rr(g, 0, 0, 1000, 44, 0, '#1B1D2C');
+      ['#FF5F56', '#FFBD2E', '#27C93F'].forEach((c, i) => { g.beginPath(); g.arc(24 + i * 20, 22, 6, 0, TAU); g.fillStyle = c; g.fill(); });
+      g.font = '600 17px ' + MONO; g.fillStyle = S.mute; g.fillText('terminal', 100, 28);
+      g.font = '600 30px ' + MONO;
+      const cmd = 'npx rea-agents setup';
+      const typed = cmd.slice(0, Math.floor(clamp((t - 15.2) / 1.0, 0, 1) * cmd.length));
+      g.fillStyle = S.green; g.fillText('$', 50, 120);
+      g.fillStyle = S.text; g.fillText(typed, 84, 120);
+      if (Math.floor(t * 2) % 2 === 0 && typed.length < cmd.length) { g.fillStyle = S.text; g.fillRect(84 + g.measureText(typed).width + 4, 96, 16, 30); }
+      g.font = '500 26px ' + MONO;
+      const lines = [['✓', 'Claude Code   REA MCP registered'], ['✓', 'Codex         REA MCP registered'], ['✓', 'Cursor        REA MCP registered']];
+      lines.forEach(([mark, txt], i) => {
+        const k = clamp((t - (16.4 + i * 0.35)) / 0.25, 0, 1); if (k <= 0) return;
+        g.globalAlpha = setup * k;
+        g.fillStyle = S.green; g.fillText(mark, 50, 200 + i * 52);
+        g.fillStyle = S.text; g.fillText(txt, 90, 200 + i * 52);
+      });
+      const k = clamp((t - 17.7) / 0.3, 0, 1);
+      if (k > 0) { g.globalAlpha = setup * k; g.fillStyle = S.amber; g.fillText('Restart your agent. Ask it anything.', 50, 400); }
+      g.globalAlpha = 1;
+    }
+    g.restore();
+  }
+
+  stage.start((t,st) => {
+    const REPO = readRepo(), p = st.isPortrait;
+    lidPivot.rotation.x = lerp(1.42,-0.155,smootherstep(0,3.8,t));
+    laptop.updateScreen((g,w,h)=>drawScreen(g,w,h,t));
+    // A single continuous move travels from the milled edge, past the open screen, to the launch lockup.
+    const approach=smootherstep(0,6.4,t), turn=smootherstep(5.8,14.5,t), exit=smootherstep(12.6,18.9,t);
+    const theta=-0.79+0.94*approach+0.29*turn-0.59*exit;
+    const retreat = smootherstep(7.7,11.4,t);
+    const distance=p ? 20.6-6.8*approach+5.4*retreat+1.1*exit : 12.65-4.55*approach+3.0*retreat+0.20*exit;
+    const h=3.27+1.0*approach-0.49*turn+0.47*exit;
+    camera.position.set(distance*Math.sin(theta),h,distance*Math.cos(theta));
+    camera.lookAt(0,1.62+0.46*approach-0.33*exit,-0.13);
+    const wideShift = 0.22*(1-smootherstep(4.55,6.6,t)) + 0.20*smootherstep(8.0,10,t)*(1-smootherstep(14.65,16.6,t));
+    camera.setViewOffset(st.W,st.H, -st.W*(p ? 0 : wideShift), -st.H*(p ? 0.105 : 0.15*exit),st.W,st.H);
+    world.renderToStage({ctx:st.ctx,width:st.W,height:st.H});
+
+    const act=Math.min(3,Math.floor(t/5)), u=(t-5*act)/5;
+    drawStyledCaptions(st, t, stage.meta.captions, 'terminal_cli', { accent:'#9D7BFF' });
+    if (act===1) return;
+    const final=act===3;
+    const text=act===0 ? REPO.name : final ? REPO.installCmd : '33 target types';
+    const subtext=act===0 ? REPO.tagline : final ? '' : REPO.fullName;
+    const wideTitle = final ? 0.90 : 0.40;
+    const maxWidth = p ? st.safe.w-24 : st.safe.w*wideTitle;
+    // Fit before drawing so the subline follows the actual cap height of a long repo name.
+    const nominal = final ? (p ? 84 : 96) : (p ? 129 : 123);
+    st.ctx.save();
+    st.ctx.font = '800 '+nominal+'px -apple-system, BlinkMacSystemFont, Inter, "SF Pro Display", sans-serif';
+    const size=Math.min(nominal,nominal*maxWidth/Math.max(1,st.ctx.measureText(text).width));
+    st.ctx.restore();
+    drawMonumentType(st, {
+      text,subtext, size, subSize:p ? 34 : 30, maxWidth, color:'#18181B', subColor:'#52525B',
+      x:final ? st.W/2 : st.safe.left+10, align:final ? 'center' : 'left',
+      y:st.safe.top+(p ? 54 : final ? 14 : st.safe.h*0.23),
+      alpha:(act===0 ? 1 : smoothstep(0,0.14,u))*(final ? 1 : 1-smoothstep(0.82,1,u)),
+    });
+  });
+</script>
+</body>
+</html>
