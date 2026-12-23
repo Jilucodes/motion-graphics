@@ -8,7 +8,12 @@
     {
       "name": "animate",
       "source": "./plugins/animate",
-      "description": "Short procedural animations in any style — seven built in, or matched from your references — as single-file canvas videos, built through story, look and storyboard check-ins."
+      "description": "Short procedural animations in any style \u2014 seven built in, or matched from your references \u2014 as single-file canvas videos, built through story, look and storyboard check-ins."
+    },
+    {
+      "name": "visual-skills",
+      "source": "./plugins/visual-skills",
+      "description": "AI film director skills for video and image prompting, by Serge Shima (CC BY 4.0)."
     }
   ]
 }
